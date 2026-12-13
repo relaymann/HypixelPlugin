@@ -12,11 +12,12 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.GameMode;
+import org.bukkit.event.player.PlayerRespawnEvent;
 
 final class GameManager {
     private final MurderMysteryPlugin plugin;
@@ -136,9 +137,17 @@ final class GameManager {
     }
 
     void startRound() {
+        if (state == GameState.ACTIVE || state == GameState.ENDING) {
+            return;
+        }
         if (participants.size() < plugin.getConfig().getInt("minimum-players", 3)) {
+            cancelCountdown();
             state = GameState.WAITING;
             return;
+        }
+        if (timer != null) {
+            timer.cancel();
+            timer = null;
         }
         state = GameState.ACTIVE;
         alive.clear();
@@ -159,6 +168,7 @@ final class GameManager {
                 continue;
             }
             player.getInventory().clear();
+            player.setGameMode(GameMode.ADVENTURE);
             player.setHealth(player.getMaxHealth());
             player.setFoodLevel(20);
             Role role = roles.get(id);
@@ -178,7 +188,7 @@ final class GameManager {
                 return;
             }
             if (secondsRemaining <= 0) {
-                endRound("The innocents survived until time ran out!", false);
+                endRound("The innocents survived until time ran out!", true);
                 return;
             }
             if (secondsRemaining == 60 || secondsRemaining == 30 || secondsRemaining <= 10) {
@@ -248,12 +258,12 @@ final class GameManager {
             return;
         }
         alive.remove(id);
-        player.getWorld().getPlayers().forEach(viewer -> {
-            if (viewer.equals(player)) {
-                return;
+        for (UUID participant : participants) {
+            Player viewer = Bukkit.getPlayer(participant);
+            if (viewer != null && !viewer.equals(player)) {
+                viewer.sendMessage(prefix() + ChatColor.GRAY + player.getName() + " was eliminated.");
             }
-            viewer.sendMessage(prefix() + ChatColor.GRAY + player.getName() + " was eliminated.");
-        });
+        }
         Role role = roles.get(id);
         if (role == Role.MURDERER) {
             endRound("The murderer was eliminated. The innocents win!", true);
@@ -271,17 +281,38 @@ final class GameManager {
         roles.remove(id);
         gold.remove(id);
         if (state == GameState.ACTIVE) {
-            if (snapshots.containsKey(id)) {
-                snapshots.remove(id);
-            }
             checkWinConditions();
-        } else {
-            snapshots.remove(id);
-            if (state == GameState.COUNTDOWN
-                    && participants.size() < plugin.getConfig().getInt("minimum-players", 3)) {
-                cancelCountdown();
-            }
+        } else if (state == GameState.COUNTDOWN
+                && participants.size() < plugin.getConfig().getInt("minimum-players", 3)) {
+            cancelCountdown();
         }
+    }
+
+    void restoreOnJoin(Player player) {
+        PlayerSnapshot snapshot = snapshots.remove(player.getUniqueId());
+        if (snapshot != null) {
+            Bukkit.getScheduler().runTask(plugin, () -> snapshot.restore(player));
+        }
+    }
+
+    void handleRespawn(Player player, PlayerRespawnEvent event) {
+        UUID id = player.getUniqueId();
+        if (state == GameState.ACTIVE && participants.contains(id) && !alive.contains(id)) {
+            Location spectatorSpawn = plugin.getConfig().getLocation("spawns.innocent");
+            if (spectatorSpawn == null) {
+                spectatorSpawn = plugin.getConfig().getLocation("spawns.lobby");
+            }
+            if (spectatorSpawn != null) {
+                event.setRespawnLocation(spectatorSpawn);
+            }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (player.isOnline() && state == GameState.ACTIVE && participants.contains(id) && !alive.contains(id)) {
+                    player.setGameMode(GameMode.SPECTATOR);
+                }
+            });
+            return;
+        }
+        restoreAfterRespawn(player);
     }
 
     void checkWinConditions() {
