@@ -10,6 +10,9 @@ java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(25))
 }
 
- tasks.processResources {
+tasks.processResources {
     filteringCharset = "UTF-8"
+    filesMatching("plugin.yml") {
+        expand("version" to project.version)
+    }
 }
