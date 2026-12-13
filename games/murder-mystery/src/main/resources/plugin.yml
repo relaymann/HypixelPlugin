@@ -7,7 +7,7 @@ description: Murder Mystery minigame for the Hypixel-inspired public network.
 commands:
   mm:
     description: Murder Mystery game commands.
-    usage: /mm <join|leave|start|stop|status|setspawn>
+    usage: /mm <join|leave|start|stop|status|setspawn|addgold>
     aliases: [murdermystery]
 permissions:
   hypixel.murdermystery.admin:
