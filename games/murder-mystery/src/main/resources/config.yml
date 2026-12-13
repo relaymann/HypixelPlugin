@@ -1,0 +1,7 @@
+minimum-players: 3
+countdown-seconds: 15
+round-seconds: 240
+innocent-gold-for-bow: 10
+bow-arrows-per-purchase: 1
+messages:
+  prefix: "&8[&cMurder Mystery&8] "
