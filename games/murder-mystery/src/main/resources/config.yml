@@ -3,5 +3,6 @@ countdown-seconds: 15
 round-seconds: 240
 innocent-gold-for-bow: 10
 bow-arrows-per-purchase: 1
+gold-spawns: []
 messages:
   prefix: "&8[&cMurder Mystery&8] "
