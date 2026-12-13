@@ -1,0 +1,15 @@
+name: HypixelMurderMystery
+version: ${version}
+main: dev.relaymann.hypixel.murdermystery.MurderMysteryPlugin
+api-version: "26.3"
+author: relaymann
+description: Murder Mystery minigame for the Hypixel-inspired public network.
+commands:
+  mm:
+    description: Murder Mystery game commands.
+    usage: /mm <join|leave|start|stop|status|setspawn>
+    aliases: [murdermystery]
+permissions:
+  hypixel.murdermystery.admin:
+    description: Manage Murder Mystery rounds and arena spawns.
+    default: op
