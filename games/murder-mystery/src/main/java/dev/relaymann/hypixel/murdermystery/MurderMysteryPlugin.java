@@ -11,15 +11,13 @@ public final class MurderMysteryPlugin extends JavaPlugin {
         games = new GameManager(this);
         getServer().getPluginManager().registerEvents(new MurderMysteryListener(games), this);
         if (getCommand("mm") != null) {
-            getCommand("mm").setExecutor(new MurderMysteryCommand(this, games));
+            getCommand("mm").setExecutor(new MurderMysteryCommand(games));
         }
         getLogger().info("Murder Mystery enabled.");
     }
 
     @Override
     public void onDisable() {
-        if (games != null) {
-            games.forceStop();
-        }
+        if (games != null) games.forceStop();
     }
 }
