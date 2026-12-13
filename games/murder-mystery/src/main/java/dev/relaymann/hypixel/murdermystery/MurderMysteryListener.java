@@ -1,5 +1,6 @@
 package dev.relaymann.hypixel.murdermystery;
 
+import org.bukkit.Material;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -20,21 +21,16 @@ final class MurderMysteryListener implements Listener {
 
     @EventHandler
     public void onDamage(EntityDamageByEntityEvent event) {
-        if (!(event.getEntity() instanceof Player victim)) {
-            return;
-        }
+        if (!(event.getEntity() instanceof Player victim)) return;
         Player attacker = null;
         boolean projectile = false;
-        if (event.getDamager() instanceof Player player) {
-            attacker = player;
-        } else if (event.getDamager() instanceof Arrow arrow && arrow.getShooter() instanceof Player shooter) {
+        if (event.getDamager() instanceof Player player) attacker = player;
+        else if (event.getDamager() instanceof Arrow arrow && arrow.getShooter() instanceof Player shooter) {
             attacker = shooter;
             projectile = true;
         }
         if (attacker == null) {
-            if (games.isParticipant(victim)) {
-                event.setCancelled(true);
-            }
+            if (games.isParticipant(victim)) event.setCancelled(true);
             return;
         }
         if (games.isParticipant(attacker) || games.isParticipant(victim)) {
@@ -45,9 +41,7 @@ final class MurderMysteryListener implements Listener {
     @EventHandler
     public void onDeath(PlayerDeathEvent event) {
         Player player = event.getEntity();
-        if (!games.isParticipant(player)) {
-            return;
-        }
+        if (!games.isParticipant(player)) return;
         event.getDrops().clear();
         event.setDroppedExp(0);
         event.setKeepInventory(true);
@@ -61,10 +55,8 @@ final class MurderMysteryListener implements Listener {
 
     @EventHandler
     public void onPickup(EntityPickupItemEvent event) {
-        if (!(event.getEntity() instanceof Player player) || !games.isParticipant(player)) {
-            return;
-        }
-        if (event.getItem().getItemStack().getType() == org.bukkit.Material.GOLD_INGOT) {
+        if (!(event.getEntity() instanceof Player player) || !games.isParticipant(player)) return;
+        if (event.getItem().getItemStack().getType() == Material.GOLD_INGOT && games.isGoldItem(event.getItem())) {
             event.setCancelled(true);
             games.handleGoldPickup(player, event.getItem());
         }
