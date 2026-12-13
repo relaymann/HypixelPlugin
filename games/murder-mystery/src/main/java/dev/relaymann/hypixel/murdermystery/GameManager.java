@@ -10,17 +10,23 @@ import java.util.Set;
 import java.util.UUID;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.World;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
-import org.bukkit.GameMode;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
 final class GameManager {
     private final MurderMysteryPlugin plugin;
+    private final NamespacedKey goldKey;
     private final Set<UUID> participants = new HashSet<>();
     private final Set<UUID> alive = new HashSet<>();
     private final Map<UUID, Role> roles = new HashMap<>();
@@ -28,30 +34,23 @@ final class GameManager {
     private final Map<UUID, PlayerSnapshot> snapshots = new HashMap<>();
     private GameState state = GameState.WAITING;
     private BukkitTask timer;
+    private BukkitTask goldTask;
     private int secondsRemaining;
 
     GameManager(MurderMysteryPlugin plugin) {
         this.plugin = plugin;
+        this.goldKey = new NamespacedKey(plugin, "murder_mystery_gold");
     }
 
-    GameState getState() {
-        return state;
-    }
+    GameState getState() { return state; }
+    int getPlayerCount() { return participants.size(); }
+    boolean isParticipant(Player player) { return participants.contains(player.getUniqueId()); }
+    boolean isAlive(Player player) { return alive.contains(player.getUniqueId()); }
+    Role getRole(Player player) { return roles.get(player.getUniqueId()); }
 
-    int getPlayerCount() {
-        return participants.size();
-    }
-
-    boolean isParticipant(Player player) {
-        return participants.contains(player.getUniqueId());
-    }
-
-    boolean isAlive(Player player) {
-        return alive.contains(player.getUniqueId());
-    }
-
-    Role getRole(Player player) {
-        return roles.get(player.getUniqueId());
+    boolean isGoldItem(Item item) {
+        return item.getItemStack().getType() == Material.GOLD_INGOT
+                && item.getPersistentDataContainer().has(goldKey, PersistentDataType.BYTE);
     }
 
     boolean join(Player player) {
@@ -86,9 +85,7 @@ final class GameManager {
         roles.remove(id);
         gold.remove(id);
         PlayerSnapshot snapshot = snapshots.remove(id);
-        if (snapshot != null) {
-            snapshot.restore(player);
-        }
+        if (snapshot != null) snapshot.restore(player);
         player.sendMessage(prefix() + ChatColor.YELLOW + "You left Murder Mystery.");
         if (state == GameState.ACTIVE) {
             checkWinConditions();
@@ -99,9 +96,7 @@ final class GameManager {
     }
 
     void startCountdown() {
-        if (state != GameState.WAITING || participants.size() < plugin.getConfig().getInt("minimum-players", 3)) {
-            return;
-        }
+        if (state != GameState.WAITING || participants.size() < plugin.getConfig().getInt("minimum-players", 3)) return;
         state = GameState.COUNTDOWN;
         secondsRemaining = Math.max(5, plugin.getConfig().getInt("countdown-seconds", 15));
         broadcast(ChatColor.YELLOW + "The game starts in " + secondsRemaining + " seconds.");
@@ -111,10 +106,7 @@ final class GameManager {
                 return;
             }
             if (secondsRemaining <= 0) {
-                if (timer != null) {
-                    timer.cancel();
-                    timer = null;
-                }
+                if (timer != null) { timer.cancel(); timer = null; }
                 startRound();
                 return;
             }
@@ -126,10 +118,7 @@ final class GameManager {
     }
 
     void cancelCountdown() {
-        if (timer != null) {
-            timer.cancel();
-            timer = null;
-        }
+        if (timer != null) { timer.cancel(); timer = null; }
         if (state == GameState.COUNTDOWN) {
             state = GameState.WAITING;
             broadcast(ChatColor.RED + "Countdown cancelled. More players are needed.");
@@ -137,18 +126,13 @@ final class GameManager {
     }
 
     void startRound() {
-        if (state == GameState.ACTIVE || state == GameState.ENDING) {
-            return;
-        }
+        if (state == GameState.ACTIVE || state == GameState.ENDING) return;
         if (participants.size() < plugin.getConfig().getInt("minimum-players", 3)) {
             cancelCountdown();
             state = GameState.WAITING;
             return;
         }
-        if (timer != null) {
-            timer.cancel();
-            timer = null;
-        }
+        if (timer != null) { timer.cancel(); timer = null; }
         state = GameState.ACTIVE;
         alive.clear();
         alive.addAll(participants);
@@ -163,10 +147,7 @@ final class GameManager {
             roles.put(id, id.equals(murderer) ? Role.MURDERER : id.equals(detective) ? Role.DETECTIVE : Role.INNOCENT);
             gold.put(id, 0);
             Player player = Bukkit.getPlayer(id);
-            if (player == null) {
-                alive.remove(id);
-                continue;
-            }
+            if (player == null) { alive.remove(id); continue; }
             player.getInventory().clear();
             player.setGameMode(GameMode.ADVENTURE);
             player.setHealth(player.getMaxHealth());
@@ -179,12 +160,10 @@ final class GameManager {
 
         secondsRemaining = Math.max(60, plugin.getConfig().getInt("round-seconds", 240));
         broadcast(ChatColor.GREEN + "The round has started!");
+        startGoldSpawning();
         timer = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             if (state != GameState.ACTIVE) {
-                if (timer != null) {
-                    timer.cancel();
-                    timer = null;
-                }
+                if (timer != null) { timer.cancel(); timer = null; }
                 return;
             }
             if (secondsRemaining <= 0) {
@@ -197,6 +176,27 @@ final class GameManager {
             secondsRemaining--;
         }, 20L, 20L);
         checkWinConditions();
+    }
+
+    private void startGoldSpawning() {
+        if (goldTask != null) goldTask.cancel();
+        goldTask = Bukkit.getScheduler().runTaskTimer(plugin, this::spawnGold, 40L, 80L);
+    }
+
+    private void spawnGold() {
+        List<Location> points = plugin.getConfig().getLocationList("gold-spawns");
+        if (points == null || points.isEmpty()) return;
+        for (Location location : points) {
+            if (location == null || location.getWorld() == null) continue;
+            boolean exists = location.getWorld().getNearbyEntities(location, 0.6, 0.6, 0.6).stream()
+                    .filter(entity -> entity instanceof Item)
+                    .map(entity -> (Item) entity)
+                    .anyMatch(this::isGoldItem);
+            if (exists) continue;
+            Item item = location.getWorld().dropItem(location, new ItemStack(Material.GOLD_INGOT));
+            item.setPickupDelay(0);
+            item.getPersistentDataContainer().set(goldKey, PersistentDataType.BYTE, (byte) 1);
+        }
     }
 
     private void equip(Player player, Role role) {
@@ -220,43 +220,38 @@ final class GameManager {
         };
     }
 
-    void handleGoldPickup(Player player, org.bukkit.entity.Item item) {
-        if (state != GameState.ACTIVE || !isAlive(player) || getRole(player) != Role.INNOCENT
-                || item.getItemStack().getType() != Material.GOLD_INGOT) {
-            return;
-        }
+    void handleGoldPickup(Player player, Item item) {
+        if (!isGoldItem(item) || state != GameState.ACTIVE || !isAlive(player)
+                || getRole(player) == Role.MURDERER) return;
         item.remove();
         int total = gold.merge(player.getUniqueId(), 1, Integer::sum);
         int required = Math.max(1, plugin.getConfig().getInt("innocent-gold-for-bow", 10));
         if (total >= required) {
             gold.put(player.getUniqueId(), 0);
-            player.getInventory().addItem(new ItemStack(Material.BOW));
+            if (getRole(player) == Role.INNOCENT) {
+                player.getInventory().addItem(new ItemStack(Material.BOW));
+            }
             int arrows = Math.max(1, plugin.getConfig().getInt("bow-arrows-per-purchase", 1));
             player.getInventory().addItem(new ItemStack(Material.ARROW, arrows));
-            player.sendMessage(prefix() + ChatColor.GREEN + "You earned a bow and " + arrows + " arrow(s)!");
+            player.sendMessage(prefix() + ChatColor.GREEN + "You earned " +
+                    (getRole(player) == Role.INNOCENT ? "a bow and " : "") + arrows + " arrow(s)!");
         } else {
             player.sendMessage(prefix() + ChatColor.GOLD + "Gold: " + total + "/" + required);
         }
     }
 
     boolean canDamage(Player attacker, Player victim, boolean projectile) {
-        if (state != GameState.ACTIVE || !isAlive(attacker) || !isAlive(victim)) {
-            return false;
-        }
+        if (state != GameState.ACTIVE || !isAlive(attacker) || !isAlive(victim)) return false;
         Role attackerRole = getRole(attacker);
         Role victimRole = getRole(victim);
-        if (attackerRole == Role.MURDERER) {
-            return victimRole != Role.MURDERER;
-        }
+        if (attackerRole == Role.MURDERER) return victimRole != Role.MURDERER;
         return projectile && victimRole == Role.MURDERER
                 && (attackerRole == Role.DETECTIVE || attackerRole == Role.INNOCENT);
     }
 
     void handleDeath(Player player) {
         UUID id = player.getUniqueId();
-        if (state != GameState.ACTIVE || !participants.contains(id)) {
-            return;
-        }
+        if (state != GameState.ACTIVE || !participants.contains(id)) return;
         alive.remove(id);
         for (UUID participant : participants) {
             Player viewer = Bukkit.getPlayer(participant);
@@ -264,8 +259,7 @@ final class GameManager {
                 viewer.sendMessage(prefix() + ChatColor.GRAY + player.getName() + " was eliminated.");
             }
         }
-        Role role = roles.get(id);
-        if (role == Role.MURDERER) {
+        if (roles.get(id) == Role.MURDERER) {
             endRound("The murderer was eliminated. The innocents win!", true);
         } else {
             checkWinConditions();
@@ -274,9 +268,7 @@ final class GameManager {
 
     void handleQuit(Player player) {
         UUID id = player.getUniqueId();
-        if (!participants.remove(id)) {
-            return;
-        }
+        if (!participants.remove(id)) return;
         alive.remove(id);
         roles.remove(id);
         gold.remove(id);
@@ -290,21 +282,15 @@ final class GameManager {
 
     void restoreOnJoin(Player player) {
         PlayerSnapshot snapshot = snapshots.remove(player.getUniqueId());
-        if (snapshot != null) {
-            Bukkit.getScheduler().runTask(plugin, () -> snapshot.restore(player));
-        }
+        if (snapshot != null) Bukkit.getScheduler().runTask(plugin, () -> snapshot.restore(player));
     }
 
     void handleRespawn(Player player, PlayerRespawnEvent event) {
         UUID id = player.getUniqueId();
         if (state == GameState.ACTIVE && participants.contains(id) && !alive.contains(id)) {
             Location spectatorSpawn = plugin.getConfig().getLocation("spawns.innocent");
-            if (spectatorSpawn == null) {
-                spectatorSpawn = plugin.getConfig().getLocation("spawns.lobby");
-            }
-            if (spectatorSpawn != null) {
-                event.setRespawnLocation(spectatorSpawn);
-            }
+            if (spectatorSpawn == null) spectatorSpawn = plugin.getConfig().getLocation("spawns.lobby");
+            if (spectatorSpawn != null) event.setRespawnLocation(spectatorSpawn);
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (player.isOnline() && state == GameState.ACTIVE && participants.contains(id) && !alive.contains(id)) {
                     player.setGameMode(GameMode.SPECTATOR);
@@ -316,40 +302,26 @@ final class GameManager {
     }
 
     void checkWinConditions() {
-        if (state != GameState.ACTIVE) {
-            return;
-        }
+        if (state != GameState.ACTIVE) return;
         boolean murdererAlive = alive.stream().anyMatch(id -> roles.get(id) == Role.MURDERER);
         boolean innocentsAlive = alive.stream().anyMatch(id -> roles.get(id) != Role.MURDERER);
-        if (!murdererAlive) {
-            endRound("The murderer was eliminated. The innocents win!", true);
-        } else if (!innocentsAlive) {
-            endRound("The murderer eliminated everyone. The murderer wins!", false);
-        }
+        if (!murdererAlive) endRound("The murderer was eliminated. The innocents win!", true);
+        else if (!innocentsAlive) endRound("The murderer eliminated everyone. The murderer wins!", false);
     }
 
     void endRound(String message, boolean innocentsWon) {
-        if (state == GameState.ENDING || state == GameState.WAITING) {
-            return;
-        }
+        if (state == GameState.ENDING || state == GameState.WAITING) return;
         state = GameState.ENDING;
-        if (timer != null) {
-            timer.cancel();
-            timer = null;
-        }
+        if (timer != null) { timer.cancel(); timer = null; }
+        if (goldTask != null) { goldTask.cancel(); goldTask = null; }
+        removeSpawnedGold();
         broadcast(ChatColor.GOLD + message);
         for (UUID id : new HashSet<>(participants)) {
             Player player = Bukkit.getPlayer(id);
-            if (player == null) {
-                continue;
-            }
+            if (player == null) continue;
             PlayerSnapshot snapshot = snapshots.remove(id);
-            if (snapshot != null && !player.isDead()) {
-                snapshot.restore(player);
-            }
-            if (snapshot != null && player.isDead()) {
-                snapshots.put(id, snapshot);
-            }
+            if (snapshot != null && !player.isDead()) snapshot.restore(player);
+            if (snapshot != null && player.isDead()) snapshots.put(id, snapshot);
             player.sendTitle(innocentsWon ? ChatColor.GREEN + "INNOCENTS WIN" : ChatColor.RED + "MURDERER WINS",
                     ChatColor.GRAY + "Returning to the lobby...", 10, 50, 10);
         }
@@ -360,18 +332,23 @@ final class GameManager {
         state = GameState.WAITING;
     }
 
-    void restoreAfterRespawn(Player player) {
-        PlayerSnapshot snapshot = snapshots.remove(player.getUniqueId());
-        if (snapshot != null) {
-            Bukkit.getScheduler().runTask(plugin, () -> snapshot.restore(player));
+    private void removeSpawnedGold() {
+        for (World world : Bukkit.getWorlds()) {
+            for (Entity entity : world.getEntities()) {
+                if (entity instanceof Item item && item.getPersistentDataContainer().has(goldKey, PersistentDataType.BYTE)) {
+                    item.remove();
+                }
+            }
         }
     }
 
+    void restoreAfterRespawn(Player player) {
+        PlayerSnapshot snapshot = snapshots.remove(player.getUniqueId());
+        if (snapshot != null) Bukkit.getScheduler().runTask(plugin, () -> snapshot.restore(player));
+    }
+
     void forceStop() {
-        if (state == GameState.WAITING) {
-            return;
-        }
-        endRound("The game was stopped by an administrator.", false);
+        if (state != GameState.WAITING) endRound("The game was stopped by an administrator.", false);
     }
 
     void setSpawn(String key, Location location) {
@@ -379,22 +356,24 @@ final class GameManager {
         plugin.saveConfig();
     }
 
+    void addGoldSpawn(Location location) {
+        List<Location> points = plugin.getConfig().getLocationList("gold-spawns");
+        if (points == null) points = new ArrayList<>();
+        points.add(location.clone());
+        plugin.getConfig().set("gold-spawns", points);
+        plugin.saveConfig();
+    }
+
     private void teleport(Player player, String key) {
         Location location = plugin.getConfig().getLocation("spawns." + key);
-        if (location == null) {
-            location = plugin.getConfig().getLocation("spawns.lobby");
-        }
-        if (location != null && location.getWorld() != null) {
-            player.teleport(location);
-        }
+        if (location == null) location = plugin.getConfig().getLocation("spawns.lobby");
+        if (location != null && location.getWorld() != null) player.teleport(location);
     }
 
     private void broadcast(String message) {
         for (UUID id : participants) {
             Player player = Bukkit.getPlayer(id);
-            if (player != null) {
-                player.sendMessage(prefix() + message);
-            }
+            if (player != null) player.sendMessage(prefix() + message);
         }
     }
 
