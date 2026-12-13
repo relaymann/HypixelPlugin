@@ -6,8 +6,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
-import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
@@ -56,15 +56,23 @@ final class MurderMysteryListener implements Listener {
 
     @EventHandler
     public void onRespawn(PlayerRespawnEvent event) {
-        games.restoreAfterRespawn(event.getPlayer());
+        games.handleRespawn(event.getPlayer(), event);
     }
 
     @EventHandler
     public void onPickup(EntityPickupItemEvent event) {
-        if (event.getEntity() instanceof Player player && games.isParticipant(player)) {
+        if (!(event.getEntity() instanceof Player player) || !games.isParticipant(player)) {
+            return;
+        }
+        if (event.getItem().getItemStack().getType() == org.bukkit.Material.GOLD_INGOT) {
             event.setCancelled(true);
             games.handleGoldPickup(player, event.getItem());
         }
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        games.restoreOnJoin(event.getPlayer());
     }
 
     @EventHandler
